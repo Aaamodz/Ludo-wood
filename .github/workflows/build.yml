@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -30,14 +33,17 @@ jobs:
             -llog -landroid -lEGL -lGLESv2 -lOpenSLES -lm -ldl
 
       - name: Package and sign APK
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
         run: |
+          unzip -q icon.zip
           cat > AndroidManifest.xml <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-              package="com.example.ludowood" android:versionCode="1" android:versionName="1.0">
+              package="com.aaa.ludof" android:versionCode="3" android:versionName="1.2">
             <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34" />
             <uses-feature android:glEsVersion="0x00020000" android:required="true" />
-            <application android:label="Ludo Wood" android:hasCode="false">
+            <application android:label="Ludo Wood" android:icon="@mipmap/ic_launcher" android:hasCode="false">
               <activity android:name="android.app.NativeActivity"
                   android:exported="true"
                   android:screenOrientation="portrait"
@@ -53,15 +59,30 @@ jobs:
           </manifest>
           EOF
           TOOLS="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
-          "$TOOLS/aapt" package -f -M AndroidManifest.xml -I "$ANDROID_HOME/platforms/android-34/android.jar" -F unsigned.apk
+          "$TOOLS/aapt" package -f -M AndroidManifest.xml -S res -I "$ANDROID_HOME/platforms/android-34/android.jar" -F unsigned.apk
           (cd apk && zip -r ../unsigned.apk lib)
           "$TOOLS/zipalign" -f -p 4 unsigned.apk aligned.apk
-          keytool -genkeypair -keystore debug.jks -storepass android -keypass android -alias debug \
-            -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Debug"
-          "$TOOLS/apksigner" sign --ks debug.jks --ks-pass pass:android --out LudoWood.apk aligned.apk
+          if [ -z "$SIGNING_KEY" ]; then echo "Add the SIGNING_KEY secret first"; exit 1; fi
+          echo "$SIGNING_KEY" | base64 -d > release.jks
+          "$TOOLS/apksigner" sign --ks release.jks --ks-pass pass:android --out LudoWood.apk aligned.apk
           "$TOOLS/apksigner" verify LudoWood.apk
 
       - uses: actions/upload-artifact@v4
         with:
           name: LudoWood-apk
           path: LudoWood.apk
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=1.2
+          APK="Ludo_Wood_$VERSION.apk"
+          cp LudoWood.apk "$APK"
+          if gh release view "v$VERSION" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "v$VERSION" "$APK" --clobber
+          else
+            gh release create "v$VERSION" "$APK" \
+              --target "${{ github.sha }}" --title "Ludo Wood $VERSION" \
+              --notes "Adds the None seat option, so two or three colours can play."
+          fi

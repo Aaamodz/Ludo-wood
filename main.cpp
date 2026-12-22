@@ -130,7 +130,7 @@ struct Sfx {
 };
 
 // ---------- Game ----------
-enum class Mode { Human, AI };
+enum class Mode { Human, AI, None };
 enum class Level { Easy, Normal, Hard };
 enum class Phase { Roll, Rolling, Think, Pick, Moving, Over };
 
@@ -160,9 +160,11 @@ public:
 
     void reset() {
         for (auto& t : tokens) t.fill(-1);
-        turn = 0; dice = face = 6; phase = Phase::Roll;
+        turn = 0;
+        while (seats[turn].mode == Mode::None) turn = (turn + 1) % 4;
+        dice = face = 6; phase = Phase::Roll;
         sixStreak = 0; legal.clear(); timer = 0; popTime = 0;
-        status = "Red's turn - tap center dice to roll.";
+        status = std::string(PLAYERS[turn].name) + "'s turn - tap center dice to roll.";
     }
 
     void cycleDifficulty() {
@@ -171,6 +173,25 @@ public:
         for (auto& s : seats)
             if (s.mode == Mode::AI) s.level = next;
         aiLabel = std::string("AI: ") + levelName(next);
+    }
+
+    // Human -> AI -> None -> Human. At least two colours always stay in the game.
+    void cycleMode(int i) {
+        Seat& seat = seats[i];
+        if (seat.mode == Mode::Human) { seat.mode = Mode::AI; return; }
+        if (seat.mode == Mode::None) { seat.mode = Mode::Human; return; }
+
+        int active = static_cast<int>(std::count_if(seats.begin(), seats.end(),
+                         [](const Seat& s) { return s.mode != Mode::None; }));
+        if (active <= 2) { seat.mode = Mode::Human; return; }
+
+        seat.mode = Mode::None;
+        tokens[i].fill(-1);
+        if (i == turn && phase != Phase::Over) {
+            nextTurn();
+            legal.clear();
+            status = std::string(PLAYERS[turn].name) + "'s turn - tap center dice.";
+        }
     }
 
     bool humanCanRoll() const {
@@ -266,7 +287,8 @@ private:
     static int toRing(int c, int prog) { return (PLAYERS[c].start + prog) % 52; }
 
     void nextTurn() {
-        turn = (turn + 1) % 4;
+        do turn = (turn + 1) % 4;
+        while (seats[turn].mode == Mode::None);
         sixStreak = 0;
         phase = Phase::Roll;
         aiDelay = 0;
@@ -486,7 +508,8 @@ void drawBoard(const Game& g) {
                   isTurn ? Color{254, 240, 138, 255} : INK);
 
         const Seat& seat = g.seats[c];
-        std::string tag = seat.mode == Mode::Human
+        std::string tag = seat.mode == Mode::None ? "None"
+                          : seat.mode == Mode::Human
                               ? "Human"
                               : std::string("AI:") + levelName(seat.level)[0];
         if (isTurn) tag = "> " + tag;
@@ -506,6 +529,7 @@ void drawTokens(const Game& g) {
     std::vector<std::vector<Item>> groups;
 
     for (int c = 0; c < 4; ++c) {
+        if (g.seats[c].mode == Mode::None) continue;
         for (int i = 0; i < 4; ++i) {
             int prog = g.tokens[c][i];
             if (prog == 56) continue;
@@ -659,9 +683,9 @@ void frame(Game& g, const Input& in) {
         if (active) text("TURN", x + 121, y + 14, 10, {254, 240, 138, 255}, 1);
 
         const Color field = {31, 18, 9, 255}, edge = {255, 255, 255, 60};
-        if (button(in, {x + 6, y + 27, 117, 25}, seat.mode == Mode::Human ? "Human" : "AI",
+        if (button(in, {x + 6, y + 27, 117, 25}, seat.mode == Mode::Human ? "Human" : seat.mode == Mode::AI ? "AI" : "None",
                    14, 6, field, edge))
-            seat.mode = seat.mode == Mode::Human ? Mode::AI : Mode::Human;
+            g.cycleMode(i);
         if (button(in, {x + 6, y + 57, 117, 25}, levelName(seat.level), 14, 6, field, edge))
             seat.level = static_cast<Level>((static_cast<int>(seat.level) + 1) % 3);
     }
