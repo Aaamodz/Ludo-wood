@@ -19,5 +19,7 @@ Grab the latest `LudoWood.apk` from the **Releases** section (`Ludo-wood-1.2`).
   - Windows: `g++ -std=c++17 -O2 main.cpp -o ludo.exe -lraylib -lopengl32 -lgdi32 -lwinmm`
   - macOS: `clang++ -std=c++17 -O2 main.cpp -o ludo $(pkg-config --cflags --libs raylib)`
 
-(Note : Used Claude for all things.) 
-MADE BY AAAMODZ
+   (Note : Used Claude for all things.) 
+      
+        
+  MADE BY AAAMODZ...
