@@ -10,9 +10,6 @@ A lightweight 4-player Ludo game built in **C++17** with **raylib 5.5**, compile
 - Synthesized sound effects (no external audio assets required)
 
 
-(NOTE:YOU CAN SEE CODE , EDIT , AND DOWNLOAD THE FILE BUT YOU SHOULDN'T DISTRIBUTE IT INTENTIONALLY WITHOUT THE CREDITS.)
-
-
 ## Download (Android)
 Grab the latest `LudoWood.apk` from the **Releases** section (`Ludo-wood-1.2`).
 
@@ -23,6 +20,6 @@ Grab the latest `LudoWood.apk` from the **Releases** section (`Ludo-wood-1.2`).
   - Windows: `g++ -std=c++17 -O2 main.cpp -o ludo.exe -lraylib -lopengl32 -lgdi32 -lwinmm`
   - macOS: `clang++ -std=c++17 -O2 main.cpp -o ludo $(pkg-config --cflags --libs raylib)`
 
-   ©2026 AAAMODZ. All Rights Reserved.
+  → ©2026 AAAMODZ. All Rights Reserved ! ←
 
-  (NOTE:YOU CAN SEE CODE , EDIT , AND DOWNLOAD THE FILE BUT YOU SHOULDN'T DISTRIBUTE IT INTENTIONALLY WITHOUT THE CREDITS.)
+  
