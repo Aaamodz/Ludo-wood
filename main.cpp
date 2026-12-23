@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -63,8 +64,48 @@ const Cell YARD[4][4] = {
 
 const int SAFE[8] = {0, 8, 13, 21, 26, 34, 39, 47};
 
-bool isSafe(int tile) {
-    return std::find(std::begin(SAFE), std::end(SAFE), tile) != std::end(SAFE);
+// ---------- Settings (saved between launches) ----------
+struct Settings {
+    int turnSpeed = 1;          // 0 slow, 1 normal, 2 fast
+    int diceSpeed = 1;          // 0 slow, 1 normal, 2 fast
+    int openOnOne = 0;          // tokens leave the yard on 1 as well as 6
+    int startOut = 0;           // each colour starts with one token on the board
+    int captureBonus = 1;       // roll again after a capture
+    int homeBonus = 0;          // roll again when a token reaches home
+    int threeSixes = 1;         // third 6 in a row loses the turn
+    int safeStars = 1;          // star squares protect tokens
+
+    float turnScale() const { const float f[3] = {1.8f, 1.0f, 0.45f}; return f[turnSpeed]; }
+    float diceFrame() const { const float f[3] = {0.12f, 0.06f, 0.025f}; return f[diceSpeed]; }
+};
+
+const char* SETTINGS_FILE = "settings.txt";
+
+void saveSettings(const Settings& s) {
+    std::string out = TextFormat("%d %d %d %d %d %d %d %d", s.turnSpeed, s.diceSpeed, s.openOnOne,
+                                 s.startOut, s.captureBonus, s.homeBonus, s.threeSixes, s.safeStars);
+    SaveFileText(SETTINGS_FILE, out.data());
+}
+
+Settings loadSettings() {
+    Settings s;
+    char* raw = LoadFileText(SETTINGS_FILE);    // null on first launch
+    if (!raw) return s;
+    int v[8];
+    if (std::sscanf(raw, "%d %d %d %d %d %d %d %d", &v[0], &v[1], &v[2], &v[3],
+                    &v[4], &v[5], &v[6], &v[7]) == 8) {
+        int* fields[8] = {&s.turnSpeed, &s.diceSpeed, &s.openOnOne, &s.startOut,
+                          &s.captureBonus, &s.homeBonus, &s.threeSixes, &s.safeStars};
+        for (int i = 0; i < 8; ++i) *fields[i] = std::clamp(v[i], 0, i < 2 ? 2 : 1);
+    }
+    UnloadFileText(raw);
+    return s;
+}
+
+// Start squares are always safe; star squares only when the rule is on
+bool isSafeTile(int tile, bool stars) {
+    if (tile % 13 == 0) return true;
+    return stars && std::find(std::begin(SAFE), std::end(SAFE), tile) != std::end(SAFE);
 }
 
 float randf() { return GetRandomValue(0, 10000) / 10000.0f; }
@@ -148,6 +189,8 @@ const std::array<Seat, 4> DEFAULT_SEATS = {{
 class Game {
 public:
     Sfx sfx;
+    Settings prefs;     // what the settings screen edits (speeds apply at once)
+    Settings rules;     // copy taken when a game starts, so rules never change mid-game
     std::array<Seat, 4> seats = DEFAULT_SEATS;
     std::array<std::array<int, 4>, 4> tokens{};   // -1 = yard, 0..50 = ring, 51..56 = home
     Phase phase = Phase::Roll;
@@ -159,7 +202,12 @@ public:
     std::string aiLabel = "AI: Mixed";
 
     void reset() {
-        for (auto& t : tokens) t.fill(-1);
+        rules = prefs;
+        for (int c = 0; c < 4; ++c) {
+            tokens[c].fill(-1);
+            if (rules.startOut && seats[c].mode != Mode::None) tokens[c][0] = 0;
+        }
+        aiDelay = 0;
         turn = 0;
         while (seats[turn].mode == Mode::None) turn = (turn + 1) % 4;
         dice = face = 6; phase = Phase::Roll;
@@ -179,7 +227,11 @@ public:
     void cycleMode(int i) {
         Seat& seat = seats[i];
         if (seat.mode == Mode::Human) { seat.mode = Mode::AI; return; }
-        if (seat.mode == Mode::None) { seat.mode = Mode::Human; return; }
+        if (seat.mode == Mode::None) {
+            seat.mode = Mode::Human;
+            if (rules.startOut) tokens[i][0] = 0;
+            return;
+        }
 
         int active = static_cast<int>(std::count_if(seats.begin(), seats.end(),
                          [](const Seat& s) { return s.mode != Mode::None; }));
@@ -238,7 +290,7 @@ public:
             // AI waits briefly before rolling
             if (seats[turn].mode == Mode::AI) {
                 aiDelay += dt;
-                if (aiDelay >= 0.36f) startRoll();
+                if (aiDelay >= 0.36f * prefs.turnScale()) startRoll();
             } else {
                 aiDelay = 0;
             }
@@ -250,7 +302,7 @@ public:
                 face = GetRandomValue(1, 6);
                 sfx.play(sfx.tick);
                 ++rollFrames;
-                timer = 0.06f;
+                timer = prefs.diceFrame();
             } else {
                 finishRoll();
             }
@@ -267,7 +319,7 @@ public:
                 p = (p == -1) ? 0 : p + 1;
                 --stepsLeft;
                 sfx.play(sfx.hop);
-                timer = 0.12f;
+                timer = 0.12f * prefs.turnScale();
             } else {
                 finishMove();
             }
@@ -285,6 +337,7 @@ private:
     float timer = 0, aiDelay = 0;
 
     static int toRing(int c, int prog) { return (PLAYERS[c].start + prog) % 52; }
+    bool isSafe(int tile) const { return isSafeTile(tile, rules.safeStars); }
 
     void nextTurn() {
         do turn = (turn + 1) % 4;
@@ -298,7 +351,7 @@ private:
     void skipTurn(const std::string& msg) {
         status = msg;
         nextTurn();
-        aiDelay = -0.5f;
+        aiDelay = -0.5f * prefs.turnScale();
     }
 
     void finishRoll() {
@@ -307,7 +360,7 @@ private:
         sixStreak = dice == 6 ? sixStreak + 1 : 0;
 
         const std::string name = PLAYERS[turn].name;
-        if (sixStreak == 3) {
+        if (rules.threeSixes && sixStreak == 3) {
             skipTurn(name + " rolled three 6s - turn skipped.");
             return;
         }
@@ -316,7 +369,8 @@ private:
         for (int i = 0; i < 4; ++i) {
             int p = tokens[turn][i];
             if (p == 56) continue;
-            if (p == -1 ? dice == 6 : p + dice <= 56) legal.push_back(i);
+            bool canOpen = dice == 6 || (rules.openOnOne && dice == 1);
+            if (p == -1 ? canOpen : p + dice <= 56) legal.push_back(i);
         }
         if (legal.empty()) {
             skipTurn(name + " rolled " + std::to_string(dice) + " - no legal moves.");
@@ -325,7 +379,7 @@ private:
 
         if (seats[turn].mode == Mode::AI) {
             phase = Phase::Think;
-            timer = 0.24f;
+            timer = 0.24f * prefs.turnScale();
         } else {
             phase = Phase::Pick;
             status = name + " rolled " + std::to_string(dice) + " - tap a highlighted token.";
@@ -420,7 +474,9 @@ private:
             return;
         }
 
-        if (dice == 6 || captured > 0) {
+        bool bonus = dice == 6 || (rules.captureBonus && captured > 0) ||
+                     (rules.homeBonus && np == 56);
+        if (bonus) {
             phase = Phase::Roll;
             aiDelay = 0;
             sfx.play(sfx.bonus);
@@ -490,6 +546,7 @@ void drawBoard(const Game& g) {
     }
 
     for (int t : SAFE) {
+        if (!isSafeTile(t, g.rules.safeStars)) continue;
         Vector2 p = cellCentre(RING[t]);
         disc(p, S * 0.36f, {255, 255, 255, 165});
         drawStar(p, S * 0.28f, INK);
@@ -628,18 +685,96 @@ bool button(const Input& in, Rectangle r, const std::string& label, int size,
     return hit(in, r);
 }
 
-void frame(Game& g, const Input& in) {
-    // Background wood stripes
+void drawBackground() {
     const Color wood[4] = {{200,157,108,255}, {215,176,130,255}, {190,143,92,255}, {207,164,116,255}};
     for (int i = 0; i * 18 < VW; ++i)
         DrawRectangle(i * 18, 0, 18, static_cast<int>(VH), wood[i % 4]);
+}
+
+enum class Screen { Menu, Settings, Game };
+
+struct App {
+    Game game;
+    Screen screen = Screen::Menu;
+    bool started = false;       // a game exists that can be resumed
+};
+
+const Color ACCENT = {245, 158, 11, 255};
+
+void menuScreen(App& app, const Input& in) {
+    text("LUDO WOOD", VW / 2 + 3, 143, 60, INK);
+    text("LUDO WOOD", VW / 2, 140, 60, CREAM);
+
+    for (int i = 0; i < 4; ++i) {
+        Vector2 p = {150.0f + i * 80, 260};
+        disc(p, 30, PLAYERS[i].color, 4, WHITE);
+        disc(p, 12, {255, 255, 255, 165});
+    }
+
+    float y = 360;
+    bool canResume = app.started && app.game.phase != Phase::Over;
+    if (canResume) {
+        if (button(in, {120, y, 300, 66}, "RESUME", 30, 24, {22, 163, 29, 255}, CREAM))
+            app.screen = Screen::Game;
+        y += 90;
+    }
+    if (button(in, {120, y, 300, 66}, canResume ? "NEW GAME" : "START", 30, 24, ACCENT, CREAM)) {
+        app.game.reset();
+        app.started = true;
+        app.screen = Screen::Game;
+    }
+    if (button(in, {120, y + 90, 300, 66}, "SETTINGS", 30, 24, DARK, CREAM))
+        app.screen = Screen::Settings;
+}
+
+void settingsScreen(App& app, const Input& in) {
+    Settings& s = app.game.prefs;
+    const char* speeds[3] = {"Slow", "Normal", "Fast"};
+    const char* onOff[2] = {"Off", "On"};
+
+    text("SETTINGS", VW / 2, 45, 36, INK);
+    bool changed = false;
+
+    auto row = [&](float y, const char* label, int& value, int count, const char* shown) {
+        roundRect({30, y, 480, 52}, 12, DARK);
+        text(label, 46, y + 26, 18, CREAM, 0);
+        if (button(in, {368, y + 9, 128, 34}, shown, 17, 12, ACCENT, CREAM)) {
+            value = (value + 1) % count;
+            changed = true;
+        }
+    };
+
+    text("SPEED", 36, 92, 18, INK, 0);
+    row(108, "Turn speed", s.turnSpeed, 3, speeds[s.turnSpeed]);
+    row(168, "Dice rolling speed", s.diceSpeed, 3, speeds[s.diceSpeed]);
+
+    text("RULES", 36, 250, 18, INK, 0);
+    row(266, "Open a token on", s.openOnOne, 2, s.openOnOne ? "1 or 6" : "6 only");
+    row(326, "Start with one token out", s.startOut, 2, onOff[s.startOut]);
+    row(386, "Extra roll after capture", s.captureBonus, 2, onOff[s.captureBonus]);
+    row(446, "Extra roll on reaching home", s.homeBonus, 2, onOff[s.homeBonus]);
+    row(506, "Three 6s lose the turn", s.threeSixes, 2, onOff[s.threeSixes]);
+    row(566, "Safe star squares", s.safeStars, 2, onOff[s.safeStars]);
+
+    text("Rule changes apply when you start a new game.", VW / 2, 642, 15, INK);
+
+    if (changed) saveSettings(s);
+    if (button(in, {120, 680, 300, 60}, "BACK", 26, 22, DARK, CREAM)) app.screen = Screen::Menu;
+}
+
+void gameScreen(App& app, const Input& in) {
+    Game& g = app.game;
 
     // Top bar
     const Color gold = {245, 158, 11, 255};
-    if (button(in, {12, 10, 48, 48}, "<", 24, 24, gold, CREAM)) g.reset();
+    if (button(in, {12, 10, 48, 48}, "<", 24, 24, gold, CREAM)) app.screen = Screen::Menu;
     if (button(in, {480, 10, 48, 48}, g.sfx.on ? "ON" : "OFF", 16, 24, gold, CREAM))
         g.sfx.on = !g.sfx.on;
-    if (button(in, {160, 20, 105, 28}, "2H + 2AI", 14, 14, DARK, CREAM)) g.seats = DEFAULT_SEATS;
+    if (button(in, {160, 20, 105, 28}, "2H + 2AI", 14, 14, DARK, CREAM)) {
+        for (int i = 0; i < 4; ++i)     // colours coming back from None
+            if (g.seats[i].mode == Mode::None && g.rules.startOut) g.tokens[i][0] = 0;
+        g.seats = DEFAULT_SEATS;
+    }
     if (button(in, {275, 20, 105, 28}, g.aiLabel, 14, 14, DARK, CREAM)) g.cycleDifficulty();
 
     // Board
@@ -711,8 +846,11 @@ int main() {
 #endif
     InitAudioDevice();
     SetTargetFPS(60);
+    SetExitKey(KEY_NULL);                            // Esc / Android back go to the menu
 
-    Game game;
+    App app;
+    Game& game = app.game;
+    game.prefs = loadSettings();
     game.sfx.load();
     game.reset();
 
@@ -730,12 +868,16 @@ int main() {
 #endif
         Input in{GetScreenToWorld2D(pointer, cam), IsMouseButtonPressed(MOUSE_BUTTON_LEFT)};
 
-        game.update(GetFrameTime());
+        if (IsKeyPressed(KEY_BACK) || IsKeyPressed(KEY_ESCAPE)) app.screen = Screen::Menu;
+        if (app.screen == Screen::Game) game.update(GetFrameTime());
 
         BeginDrawing();
         ClearBackground({59, 29, 14, 255});
         BeginMode2D(cam);
-        frame(game, in);
+        drawBackground();
+        if (app.screen == Screen::Menu) menuScreen(app, in);
+        else if (app.screen == Screen::Settings) settingsScreen(app, in);
+        else gameScreen(app, in);
         EndMode2D();
         EndDrawing();
     }

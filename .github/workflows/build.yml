@@ -40,7 +40,7 @@ jobs:
           cat > AndroidManifest.xml <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-              package="com.aaa.ludof" android:versionCode="3" android:versionName="1.2">
+              package="com.aaa.ludof" android:versionCode="4" android:versionName="1.3">
             <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34" />
             <uses-feature android:glEsVersion="0x00020000" android:required="true" />
             <application android:label="Ludo Wood" android:icon="@mipmap/ic_launcher" android:hasCode="false">
@@ -76,7 +76,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION=1.2
+          VERSION=1.3
           APK="Ludo_Wood_$VERSION.apk"
           cp LudoWood.apk "$APK"
           if gh release view "v$VERSION" --repo "${{ github.repository }}" >/dev/null 2>&1; then
@@ -84,5 +84,5 @@ jobs:
           else
             gh release create "v$VERSION" "$APK" \
               --target "${{ github.sha }}" --title "Ludo Wood $VERSION" \
-              --notes "Adds the None seat option, so two or three colours can play."
+              --notes "Adds a main menu, speed settings and rule switches."
           fi
